@@ -1,5 +1,5 @@
 name: Kartenküche
-version: "0.4.0"
+version: "0.4.1"
 slug: cardkitchen
 description: Rezeptkarten einlesen, Wochenplan mit Resteverwertung und Einkaufszettel erstellen
 url: https://github.com/daum1988/ha-cardkitchen-addon

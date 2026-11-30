@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- „Woche planen“ zeigt jetzt den Fortschritt („Plane Woche …“ mit Balken); die Seite bleibt
+  währenddessen bedienbar.
+- Planung deutlich schneller: Zutaten und Vorlieben werden einmal pro Planung vorbereitet
+  (500 Rezepte: ca. 0,4 s statt über 20 s), Rechenzeit ist begrenzt.
+
 ## 0.4.0
 
 - Bessere Duplikat-Erkennung: gleiche Titel unabhängig von Bindestrichen, Leerzeichen und

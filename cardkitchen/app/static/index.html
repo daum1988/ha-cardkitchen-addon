@@ -99,6 +99,10 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 
 .weekHead{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .weekHead h2{font-size:24px}
+.planBusy{display:flex;align-items:center;gap:12px;margin:0 0 14px;font-size:14px}
+.planBusy .bar{flex:0 1 260px;height:8px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.planBusy .bar span{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .2s}
+#dayList{transition:opacity .15s}
 .summary{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:16px}
 .summary div{display:grid}
 .summary b{font-family:var(--f-display);font-size:22px}
@@ -241,6 +245,7 @@ ol.steps b{display:block}
           <div><div class="eyebrow" id="weekLbl">Wochenplan</div><h2 id="weekTitle">Noch kein Plan</h2></div>
           <div class="row"><button class="btn sm" id="btnReroll" type="button">Neuer Vorschlag</button><a class="btn sm" href="#einkauf">Zum Einkaufszettel</a></div>
         </div>
+        <div class="planBusy" id="planBusy" hidden role="status"><div class="bar"><span id="planBar"></span></div><span>Suche die beste Kombination aus deinen Rezepten …</span></div>
         <div class="summary" id="summary"></div>
         <div id="planNote"></div>
         <div class="dayList" id="dayList"></div>
@@ -399,7 +404,9 @@ const PACKS=[
 function packFor(key,unit){for(const [re,q,u,nm] of PACKS)if(re.test(key)&&u===unit)return {q,nm};return null;}
 
 /* ============ Datenhaltung (Server) ============ */
-const S={recipes:new Map(),state:null,ready:false,info:null};
+class RecMap extends Map{set(k,v){super.set(k,v);this.ver=++RecMap.v;return this;}delete(k){const r=super.delete(k);this.ver=++RecMap.v;return r;}}
+RecMap.v=0;
+const S={recipes:new RecMap(),state:null,ready:false,info:null};
 function defaultState(){return {prefs:{days:["Mo","Di","Mi","Do","Fr"],portions:2,maxTime:0,boost:[],exclude:[],proteinOff:[],vegMin:0,rest:1,avoidIng:"",allergens:[],kcalMax:0,recentWeeks:2,includeReview:true},
   plan:null,checked:{},pantry:DEFAULT_PANTRY.slice(),haTodo:""};}
 async function api(path,opt){const r=await fetch("api/"+path,opt);let body=null;try{body=await r.json();}catch{}
@@ -415,7 +422,7 @@ async function saveRecipe(r){try{const saved=await api("recipes/"+encodeURICompo
 async function deleteRecipe(id){try{await api("recipes/"+encodeURIComponent(id),{method:"DELETE"});}catch(e){toast(e.message);return;}
   S.recipes.delete(id);if(S.state.plan)S.state.plan.days.forEach(d=>{if(d.recipeId===id){d.recipeId=null;d.locked=false;}});saveState();renderAll();}
 async function loadAll(){const [rec,st]=await Promise.all([api("recipes"),api("state")]);
-  S.recipes=new Map(rec.map(r=>[r.id,r]));
+  S.recipes=new RecMap(rec.map(r=>[r.id,r]));
   const raw=JSON.stringify(st||{});
   if(!stateDirty&&!stateWriting&&raw!==S.lastStateRaw){S.lastStateRaw=raw;S.state=Object.assign(defaultState(),st||{});S.state.prefs=Object.assign(defaultState().prefs,S.state.prefs||{});
     prefsBuilt=false;}  // Vorlieben-Bedienelemente an den neuen Stand binden
@@ -453,18 +460,23 @@ function aggregate(recs,portions){const m=new Map();
   for(const e of m.values()){e.w=AISLE_W[e.aisle]??.3;const pk=packFor(e.key,e.unit);
     if(pk&&e.need>0){e.pack=pk;e.packs=Math.ceil(e.need/pk.q-1e-6);e.left=e.packs*pk.q-e.need;}}
   return m;}
-function evalSet(recs,jit){const p=prefsOf();const opt=p.rest??1;let s=0;
-  for(const r of recs)s+=prefScore(r,jit);
-  if(opt>0){const ag=aggregate(recs,p.portions);let ov=0,waste=0;
-    for(const e of ag.values()){if(e.pantry)continue;if(e.recs.size>1)ov+=(e.recs.size-1)*e.w;if(e.pack)waste+=e.w*e.left/e.pack.q;}
-    s+=opt*(1.1*ov-1.4*waste);}
-  const prot={},cat={};let veg=0;
-  for(const r of recs){prot[r.protein]=(prot[r.protein]||0)+1;if(r.protein==="Vegetarisch"||r.protein==="Vegan")veg++;for(const c of r.categories||[])if(c!=="Family"&&c!=="Leicht")cat[c]=(cat[c]||0)+1;}
-  const maxSame=Math.max(2,Math.ceil(recs.length/2));
-  for(const k in prot)if(k!=="Vegetarisch"&&prot[k]>maxSame)s-=1.5*(prot[k]-maxSame);
-  for(const k in cat)if(cat[k]>1)s-=.45*(cat[k]-1);
-  if(veg<p.vegMin)s-=4*(p.vegMin-veg);
-  return s;}
+/* Schnelle Bewertung: Zutaten und Vorlieben je Rezept werden einmal pro Planung vorbereitet. */
+function makeScorer(jit){const p=prefsOf();const opt=p.rest??1;const prep=new Map();
+  const get=r=>{let x=prep.get(r.id);if(x)return x;const f=p.portions/(r.servings||2);const items=[];
+    for(const i of r.ingredients||[]){const key=ingKey(i.name);if(!key||isPantry(key))continue;const [q,u]=baseQty(i.qty,i.unit);
+      items.push({k:key+"|"+u,q:q==null?0:q*f,w:AISLE_W[aisleOf(key)]??.3,pk:packFor(key,u)});}
+    x={items,pref:prefScore(r,jit),prot:r.protein,veg:r.protein==="Vegetarisch"||r.protein==="Vegan",cats:(r.categories||[]).filter(c=>c!=="Family"&&c!=="Leicht")};
+    prep.set(r.id,x);return x;};
+  return recs=>{let s=0,veg=0;const m=new Map(),prot={},cat={};
+    for(const r of recs){const x=get(r);s+=x.pref;prot[x.prot]=(prot[x.prot]||0)+1;if(x.veg)veg++;for(const c of x.cats)cat[c]=(cat[c]||0)+1;
+      if(opt>0)for(const it of x.items){let e=m.get(it.k);if(!e){e={n:0,need:0,w:it.w,pk:it.pk,last:null};m.set(it.k,e);}if(e.last!==r.id){e.n++;e.last=r.id;}e.need+=it.q;}}
+    if(opt>0){let ov=0,waste=0;for(const e of m.values()){if(e.n>1)ov+=(e.n-1)*e.w;if(e.pk&&e.need>0){const packs=Math.ceil(e.need/e.pk.q-1e-6);waste+=e.w*(packs*e.pk.q-e.need)/e.pk.q;}}
+      s+=opt*(1.1*ov-1.4*waste);}
+    const maxSame=Math.max(2,Math.ceil(recs.length/2));
+    for(const k in prot)if(k!=="Vegetarisch"&&prot[k]>maxSame)s-=1.5*(prot[k]-maxSame);
+    for(const k in cat)if(cat[k]>1)s-=.45*(cat[k]-1);
+    if(veg<p.vegMin)s-=4*(p.vegMin-veg);
+    return s;};}
 /* Mögliche Duplikate: gleicher Titel (ohne Bindestriche/Leerzeichen), sehr ähnlicher Titel,
    oder ähnlicher Titel mit weitgehend gleichen Zutaten. Gruppen werden gebildet; der Planer behandelt
    eine Gruppe als ein Gericht. Paare, die der Nutzer als verschieden markiert, bleiben getrennt. */
@@ -477,8 +489,9 @@ function similarity(a,b){if(a.t===b.t)return {dup:true,title:1,ing:overlap(a.ing
   if(Math.abs(a.t.length-b.t.length)>Math.max(a.t.length,b.t.length)*.4)return {dup:false};
   const ts=overlap(a.bg,b.bg,true);if(ts<.7)return {dup:false};const is=overlap(a.ing,b.ing);
   return {dup:ts>=.9||is>=.75,title:ts,ing:is};}
-function dupInfo(){const recs=[...S.recipes.values()];const nd=S.state?.notDup||[];
-  const sig=recs.length+"|"+recs.reduce((a,r)=>a+(r.updatedAt||0)%1e9,0)+"|"+nd.join(",");
+function dupInfo(){const nd=S.state?.notDup||[];
+  if(dupCache.sig===S.recipes.ver+"|"+nd.join(","))return dupCache;const recs=[...S.recipes.values()];
+  const sig=S.recipes.ver+"|"+nd.join(",");
   if(dupCache.sig===sig)return dupCache;
   const notDup=new Set(nd);const info=recs.map(r=>{const t=normTitle(r.title);return {r,t,bg:bigrams(t),ing:new Set((r.ingredients||[]).filter(i=>!i.pantry).map(i=>ingKey(i.name)))};});
   const parent=new Map(recs.map(r=>[r.id,r.id]));const find=x=>{while(parent.get(x)!==x){parent.set(x,parent.get(parent.get(x)));x=parent.get(x);}return x;};
@@ -514,35 +527,47 @@ function openDups(){const d=$("dlg");const {groups}=dupInfo();
       h("div",{style:"display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px"},cols),h("div",{},diff)));}
   $("dlgBody").replaceChildren(...body);if(!d.open)d.showModal();}
 function uniqueByTitle(list,taken){const seen=new Set(taken||[]);return list.filter(r=>{const k=titleKey(r);if(seen.has(k))return false;seen.add(k);return true;});}
-function optimize(n,locked,cands,jit){
-  // Gleiche Titel gelten als dasselbe Gericht (z. B. zwei Kartenvarianten mit gleichem Namen).
-  const lockedKeys=locked.map(titleKey);
-  const pool=cands.filter(c=>!lockedKeys.includes(titleKey(c)));const need=n-locked.length;
+const nextFrame=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));
+async function optimize(n,locked,cands,jit,onProgress){
+  // Gleiche/ähnliche Rezepte (Duplikat-Gruppen) gelten als dasselbe Gericht.
+  const keys=new Map();const K=r=>{let k=keys.get(r.id);if(k===undefined){k=titleKey(r);keys.set(r.id,k);}return k;};
+  const uniq=(list,taken)=>{const seen=new Set(taken||[]);return list.filter(r=>{const k=K(r);if(seen.has(k))return false;seen.add(k);return true;});};
+  const score=makeScorer(jit);const lockedKeys=locked.map(K);
+  const pool=cands.filter(c=>!lockedKeys.includes(K(c)));const need=n-locked.length;
   if(need<=0)return locked.slice(0,n);
-  if(uniqueByTitle(pool).length<=need)return locked.concat(uniqueByTitle(pool.slice().sort(()=>Math.random()-.5)));
-  let best=null,bestS=-Infinity;
-  for(let rs=0;rs<14;rs++){
-    const sh=uniqueByTitle(pool.slice().sort(()=>Math.random()-.5));let cur=sh.slice(0,need);let curS=evalSet(locked.concat(cur),jit);
+  if(uniq(pool).length<=need)return locked.concat(uniq(pool.slice().sort(()=>Math.random()-.5)));
+  const RESTARTS=14,BUDGET=2500,t0=performance.now();let best=null,bestS=-Infinity;
+  for(let rs=0;rs<RESTARTS;rs++){
+    const sh=uniq(pool.slice().sort(()=>Math.random()-.5));let cur=sh.slice(0,need);let curS=score(locked.concat(cur));
     for(let round=0;round<15;round++){let improved=false;
-      for(let i=0;i<cur.length;i++){const inSet=new Set(cur.filter((x,j)=>j!==i).map(titleKey));let bi=null,bs=curS;
-        for(const c of pool){if(inSet.has(titleKey(c))||c===cur[i])continue;const t=cur.slice();t[i]=c;const sc=evalSet(locked.concat(t),jit);if(sc>bs+1e-9){bs=sc;bi=c;}}
+      for(let i=0;i<cur.length;i++){const inSet=new Set(cur.filter((x,j)=>j!==i).map(K));let bi=null,bs=curS;
+        for(const c of pool){if(inSet.has(K(c))||c===cur[i])continue;const t=cur.slice();t[i]=c;const sc=score(locked.concat(t));if(sc>bs+1e-9){bs=sc;bi=c;}}
         if(bi){cur[i]=bi;curS=bs;improved=true;}}
       if(!improved)break;}
-    if(curS>bestS){bestS=curS;best=cur;}}
+    if(curS>bestS){bestS=curS;best=cur;}
+    onProgress&&onProgress((rs+1)/RESTARTS);
+    await nextFrame();  // Seite bleibt bedienbar, Fortschritt wird gezeichnet
+    if(performance.now()-t0>BUDGET&&rs>=2)break;}
   return locked.concat(best);}
 function perish(r){let s={"Fisch & Meeresfrüchte":3,"Geflügel":2.2,"Rind":1.8,"Schwein":1.8,"Lamm":1.8}[r.protein]||0;
   for(const i of r.ingredients||[]){const a=aisleOf(ingKey(i.name));if(a==="Kräuter")s+=.5;if(a==="Kühlregal")s+=.15;}return s;}
-function makePlan(reroll){const p=prefsOf();const days=DAYS.filter(d=>p.days.includes(d));
+let planning=false;
+function setPlanBusy(on,frac){$("btnPlan").disabled=on;$("btnReroll").disabled=on;$("btnPlan").textContent=on?"Plane Woche …":"Woche planen";
+  $("planBusy").hidden=!on;$("planBar").style.width=Math.round((frac||0)*100)+"%";$("dayList").style.opacity=on?".45":"";$("dayList").setAttribute("aria-busy",String(on));}
+async function makePlan(reroll){if(planning)return;const p=prefsOf();const days=DAYS.filter(d=>p.days.includes(d));
   if(!days.length){toast("Wähle mindestens einen Kochtag.");return;}
+  planning=true;setPlanBusy(true,0);await nextFrame();
+  try{
   const old=S.state.plan;const lockedDays=(old?.days||[]).filter(d=>d.locked&&d.recipeId&&S.recipes.has(d.recipeId)&&days.includes(d.day));
   const locked=lockedDays.map(d=>S.recipes.get(d.recipeId));
   const jit={};const amp=reroll?1.2:.35;for(const r of S.recipes.values())jit[r.id]=(Math.random()-.5)*amp;
-  const cands=candidates();const picked=optimize(days.length,locked,cands,jit);
+  const cands=candidates();const picked=await optimize(days.length,locked,cands,jit,f=>setPlanBusy(true,f));
   const free=picked.filter(r=>!locked.includes(r)).sort((a,b)=>perish(b)-perish(a));
   const out=days.map(d=>{const L=lockedDays.find(x=>x.day===d);if(L)return {day:d,recipeId:L.recipeId,locked:true,cooked:!!L.cooked};
     const r=free.shift();return {day:d,recipeId:r?r.id:null,locked:false,cooked:false};});
-  S.state.plan={createdAt:Date.now(),portions:p.portions,days:out};S.state.checked={};saveState();renderAll();
-  toast(reroll?"Neuer Vorschlag erstellt":"Woche geplant");}
+  S.state.plan={createdAt:Date.now(),portions:p.portions,days:out};S.state.checked={};saveState();
+  }finally{planning=false;setPlanBusy(false);}
+  renderAll();toast(reroll?"Neuer Vorschlag erstellt":"Woche geplant");}
 const swapSeen={};
 function swapDay(day){const plan=S.state.plan;const slot=plan.days.find(d=>d.day===day);const others=plan.days.filter(d=>d!==slot&&d.recipeId).map(d=>S.recipes.get(d.recipeId)).filter(Boolean);
   const seen=swapSeen[day]||(swapSeen[day]=new Set());if(slot.recipeId)seen.add(slot.recipeId);
@@ -550,7 +575,7 @@ function swapDay(day){const plan=S.state.plan;const slot=plan.days.find(d=>d.day
   let pool=candidates().filter(c=>!otherKeys.has(titleKey(c))&&!seen.has(c.id));
   if(!pool.length){seen.clear();if(slot.recipeId)seen.add(slot.recipeId);pool=candidates().filter(c=>!otherKeys.has(titleKey(c))&&c.id!==slot.recipeId);}
   if(!pool.length){toast("Kein anderes passendes Rezept vorhanden.");return;}
-  const ranked=pool.map(c=>[c,evalSet(others.concat([c]))]).sort((a,b)=>b[1]-a[1]);
+  const score=makeScorer();const ranked=pool.map(c=>[c,score(others.concat([c]))]).sort((a,b)=>b[1]-a[1]);
   slot.recipeId=ranked[0][0].id;slot.cooked=false;saveState();renderAll();}
 function planRecipes(){const p=S.state.plan;if(!p)return [];return p.days.map(d=>d.recipeId&&S.recipes.get(d.recipeId)).filter(Boolean);}
 
