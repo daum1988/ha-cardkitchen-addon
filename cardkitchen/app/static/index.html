@@ -148,6 +148,13 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 
 /* recipes */
 .toolbar{display:grid;gap:10px;margin-bottom:16px}
+.fgroup{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px;align-items:start}
+.fgroup .lbl{font-size:12.5px;font-weight:600;color:var(--muted);padding-top:5px}
+@media (max-width:560px){.fgroup{grid-template-columns:minmax(0,1fr)}.fgroup .lbl{padding-top:0}}
+.hits{font-size:12.5px;color:var(--fg);background:var(--accent-soft);border-radius:6px;padding:3px 8px}
+.linkbtn{background:none;border:none;padding:0;color:var(--accent);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:underline}
+.hsearch{margin-left:auto;flex:0 1 320px;min-width:180px}
+@media (max-width:640px){.hsearch{flex:1 1 100%;margin-left:0}}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .rcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:grid;gap:8px;cursor:pointer;text-align:left}
 .rcard:hover{border-color:var(--accent)}
@@ -188,7 +195,8 @@ ol.steps b{display:block}
 
 <header class="top">
   <div class="wrap">
-    <div class="brand"><h1>Karten<span>küche</span></h1><span class="status" id="status">Lade Rezepte …</span></div>
+    <div class="brand"><h1>Karten<span>küche</span></h1><span class="status" id="status">Lade Rezepte …</span>
+      <input type="search" id="hq" class="hsearch" placeholder="Suchen: Zutat, Rezept, Schlagwort …" aria-label="Rezepte durchsuchen"></div>
     <nav class="tabs" aria-label="Bereiche">
       <a href="#woche" data-view="woche">Wochenplan</a>
       <a href="#einkauf" data-view="einkauf">Einkaufszettel<span class="count" id="cntShop"></span></a>
@@ -209,7 +217,8 @@ ol.steps b{display:block}
         <div class="field"><label for="pTime">Maximale Kochzeit</label>
           <select id="pTime"><option value="0">egal</option><option value="25">bis 25 min</option><option value="30">bis 30 min</option><option value="40">bis 40 min</option><option value="50">bis 50 min</option></select></div>
         <div class="field"><span class="lbl">Lust auf</span><div class="chips" id="pBoost"></div></div>
-        <div class="field"><span class="lbl">Hauptzutat (abwählen = ausschließen)</span><div class="chips" id="pProtein"></div></div>
+        <div class="field"><span class="lbl">Hauptzutat <span class="muted" style="font-weight:400">· <button type="button" class="linkbtn" id="pProtAll">alle</button> · <button type="button" class="linkbtn" id="pProtNone">keine</button></span></span><div class="chips" id="pProtein"></div>
+          <span class="small muted" id="pProtHint"></span></div>
         <div class="field"><span class="lbl">Mindestens vegetarisch</span><div class="stepper" id="pVeg"><button type="button" aria-label="weniger">−</button><output>0</output><button type="button" aria-label="mehr">+</button></div></div>
         <div class="field"><label for="pRest">Reste verwerten <span class="muted small" id="pRestLbl"></span></label><input type="range" id="pRest" min="0" max="2" step="1" value="1"></div>
         <details>
@@ -254,8 +263,10 @@ ol.steps b{display:block}
   <!-- REZEPTE -->
   <section class="view" id="v-rezepte" hidden>
     <div class="toolbar">
-      <div class="row"><input type="search" id="q" placeholder="Rezept oder Zutat suchen …" style="flex:1;min-width:200px" aria-label="Suche"><button class="btn sm" id="btnNew" type="button">Rezept manuell anlegen</button></div>
-      <div class="chips" id="fChips"></div>
+      <div class="row"><input type="search" id="q" placeholder="z. B. hähnchen paprika -pilze" style="flex:1;min-width:200px" aria-label="Rezepte durchsuchen"><button class="btn sm" id="btnNew" type="button">Rezept manuell anlegen</button></div>
+      <div class="small muted">Mehrere Wörter: alle müssen passen (Titel, Zutaten, Kategorien, Zubereitung). Mit „-“ davor ausschließen, z. B. <span class="mono">-pilze</span>.</div>
+      <div id="fGroups" style="display:grid;gap:8px"></div>
+      <div class="row small"><span id="fCount" class="muted"></span><button type="button" class="linkbtn" id="fReset" hidden>Filter zurücksetzen</button></div>
     </div>
     <div class="grid" id="recGrid"></div>
   </section>
@@ -397,7 +408,7 @@ const jsonOpt=(method,data)=>({method,headers:{"Content-Type":"application/json"
 let stateWriting=false,stateDirty=false,stateTimer=null;
 function saveState(){stateDirty=true;clearTimeout(stateTimer);stateTimer=setTimeout(flushState,500);}
 async function flushState(){if(stateWriting||!stateDirty)return;stateWriting=true;stateDirty=false;
-  try{await api("state",jsonOpt("PUT",S.state));}catch(e){toast("Speichern fehlgeschlagen: "+e.message);}
+  try{await api("state",jsonOpt("PUT",S.state));S.lastStateRaw=JSON.stringify(S.state);}catch(e){toast("Speichern fehlgeschlagen: "+e.message);}
   stateWriting=false;if(stateDirty)flushState();}
 async function saveRecipe(r){try{const saved=await api("recipes/"+encodeURIComponent(r.id),jsonOpt("PUT",r));S.recipes.set(saved.id,saved);}
   catch(e){toast("Rezept nicht gespeichert: "+e.message);}renderAll();}
@@ -405,7 +416,9 @@ async function deleteRecipe(id){try{await api("recipes/"+encodeURIComponent(id),
   S.recipes.delete(id);if(S.state.plan)S.state.plan.days.forEach(d=>{if(d.recipeId===id){d.recipeId=null;d.locked=false;}});saveState();renderAll();}
 async function loadAll(){const [rec,st]=await Promise.all([api("recipes"),api("state")]);
   S.recipes=new Map(rec.map(r=>[r.id,r]));
-  if(!stateDirty&&!stateWriting){S.state=Object.assign(defaultState(),st||{});S.state.prefs=Object.assign(defaultState().prefs,S.state.prefs||{});}
+  const raw=JSON.stringify(st||{});
+  if(!stateDirty&&!stateWriting&&raw!==S.lastStateRaw){S.lastStateRaw=raw;S.state=Object.assign(defaultState(),st||{});S.state.prefs=Object.assign(defaultState().prefs,S.state.prefs||{});
+    prefsBuilt=false;}  // Vorlieben-Bedienelemente an den neuen Stand binden
   S.ready=true;$("status").textContent=S.recipes.size+" Rezepte im Katalog";renderAll();}
 async function initStore(){S.state=defaultState();
   try{S.info=await api("info");}catch(e){$("status").textContent="Server nicht erreichbar";return;}
@@ -511,7 +524,10 @@ function buildPrefs(){const p=prefsOf();
   chipSet($("pProtein"),PROTEINS,()=>{const on=PROTEINS.filter(x=>!p.proteinOff.includes(x));return on;},()=>{},false);
   // Protein-Chips: gedrückt = erlaubt
   [...$("pProtein").children].forEach(b=>{const it=b.textContent;b.setAttribute("aria-pressed",String(!p.proteinOff.includes(it)));
-    b.onclick=()=>{const i=p.proteinOff.indexOf(it);if(i>=0)p.proteinOff.splice(i,1);else p.proteinOff.push(it);b.setAttribute("aria-pressed",String(!p.proteinOff.includes(it)));saveState();};});
+    b.onclick=()=>{const i=p.proteinOff.indexOf(it);if(i>=0)p.proteinOff.splice(i,1);else p.proteinOff.push(it);b.setAttribute("aria-pressed",String(!p.proteinOff.includes(it)));saveState();protHint();};});
+  const setProt=off=>{p.proteinOff=off;saveState();prefsBuilt=false;buildPrefs();};
+  $("pProtAll").onclick=()=>setProt([]);$("pProtNone").onclick=()=>setProt(PROTEINS.slice());
+  protHint();
   chipSet($("pExclude"),[...CATS,...CUISINES],()=>p.exclude,saveState,true);
   chipSet($("pAllergen"),ALLERGENS,()=>p.allergens,saveState,true);
   const rl=["aus","normal","stark"];$("pRest").value=String(p.rest??1);$("pRestLbl").textContent="· "+rl[p.rest??1];
@@ -521,6 +537,9 @@ function buildPrefs(){const p=prefsOf();
   $("pReview").checked=p.includeReview!==false;$("pReview").onchange=e=>{p.includeReview=e.target.checked;saveState();};
   $("pRecent").value=String(p.recentWeeks||0);$("pRecent").onchange=e=>{p.recentWeeks=+e.target.value;saveState();};
   prefsBuilt=true;}
+function protHint(){const p=prefsOf();const on=PROTEINS.filter(x=>!p.proteinOff.includes(x));
+  const n=[...S.recipes.values()].filter(r=>on.includes(r.protein)).length;
+  $("pProtHint").textContent=!on.length?"Keine Hauptzutat gewählt – es wird nichts geplant.":on.length<PROTEINS.length?n+" Rezepte mit "+on.join(", "):"";}
 function weekStartLabel(ts){const d=new Date(ts);const dow=(d.getDay()+6)%7;const mon=new Date(d);mon.setDate(d.getDate()+(dow>=4?7-dow:-dow));
   return mon.toLocaleDateString("de-DE",{day:"numeric",month:"long"});}
 function renderWeek(){const plan=S.state.plan;const list=$("dayList");const recs=planRecipes();
@@ -539,7 +558,7 @@ function renderWeek(){const plan=S.state.plan;const list=$("dayList");const recs
     h("div",{},h("b",{class:"mono"},recs.length?Math.round(kcal/recs.length)+"":"–"),h("span",{class:"small muted"},"kcal/Portion im Schnitt")),
     h("div",{},h("b",{class:"mono"},Math.round(tmin/60*10)/10+" h"),h("span",{class:"small muted"},"Kochzeit gesamt")));
   const missing=plan.days.filter(d=>!d.recipeId).length;
-  $("planNote").replaceChildren(missing?h("div",{class:"note",style:"margin-bottom:12px"},"Für "+missing+" Tag(e) gibt es kein passendes Rezept mehr. Lies mehr Karten ein oder lockere die Filter."):"");
+  $("planNote").replaceChildren(missing?h("div",{class:"note",style:"margin-bottom:12px"},"Nur "+uniqueByTitle(candidates()).length+" Rezepte passen zu deinen Vorlieben, deshalb bleiben "+missing+" Tag(e) frei. Lockere die Filter (z. B. Hauptzutat, Kochzeit) oder lies mehr Karten ein."):"");
   list.replaceChildren(...plan.days.map(d=>{const r=d.recipeId&&S.recipes.get(d.recipeId);
     const lbl=h("div",{class:"dayLabel"},h("b",{},d.day),h("span",{},d.cooked?"gekocht":""));
     if(!r)return h("div",{class:"dayCard"},lbl,h("div",{class:"dayBody"},h("span",{class:"muted"},"Kein Rezept"),h("div",{class:"dayActions"},h("button",{class:"btn sm",type:"button",onclick:()=>swapDay(d.day)},"Rezept suchen"))));
@@ -593,22 +612,48 @@ function shopText(){const {items}=shopData();const buy=items.filter(e=>!e.pantry
 
 /* ============ Rezepte ============ */
 const filt={q:"",chips:[]};
+function norm(t){return String(t||"").toLowerCase().replace(/ä/g,"ae").replace(/ö/g,"oe").replace(/ü/g,"ue").replace(/ß/g,"ss").normalize("NFD").replace(/[\u0300-\u036f]/g,"");}
+function parseQuery(q){return String(q||"").split(/[\s,]+/).map(t=>t.trim()).filter(t=>t&&t!=="-").map(t=>t.startsWith("-")?{t:norm(t.slice(1)),neg:true}:{t:norm(t),neg:false}).filter(x=>x.t);}
+const searchIdx=new WeakMap();
+function recIndex(r){let ix=searchIdx.get(r);if(ix)return ix;
+  ix={title:norm(r.title+" "+(r.subtitle||"")),ings:(r.ingredients||[]).map(i=>({n:i.name,k:norm(i.name)})),
+    tags:norm([r.provider,r.protein,r.cuisine,...rTags(r)].join(" ")),steps:norm((r.steps||[]).map(x=>x.title+" "+x.text).join(" "))};
+  searchIdx.set(r,ix);return ix;}
+function matchRecipe(r,terms){if(!terms.length)return {score:0,hits:[]};const ix=recIndex(r);let score=0;const hits=new Set();
+  for(const {t,neg} of terms){const ing=ix.ings.filter(i=>i.k.includes(t));
+    const w=ix.title.includes(t)?3:ing.length?2:ix.tags.includes(t)?2:ix.steps.includes(t)?1:0;
+    if(neg){if(ix.title.includes(t)||ing.length)return null;continue;}
+    if(!w)return null;score+=w;ing.forEach(i=>hits.add(i.n));}
+  return {score,hits:[...hits]};}
+const FGROUPS=[["Anbieter",r=>r.provider],["Hauptzutat",r=>r.protein],["Kategorie",r=>r.categories||[]],["Küche",r=>r.cuisine],["Sonstiges",null]];
 function renderRecipes(){$("cntRec").textContent=S.recipes.size?String(S.recipes.size):"";
   const all=[...S.recipes.values()];const cnt={};for(const r of all){const k=titleKey(r);cnt[k]=(cnt[k]||0)+1;}
-  const special=[...(all.some(r=>r.review)?["Zu prüfen"]:[]),...(Object.values(cnt).some(v=>v>1)?["Gleicher Titel"]:[])];
-  const facets=[...special,...[...new Set(["HelloFresh","Marley Spoon","Dinnerly",...all.map(r=>r.provider).filter(Boolean),...PROTEINS,...CATS,...CUISINES,...DERIVED])].filter(f=>all.some(r=>r.provider===f||r.protein===f||rTags(r).includes(f)))];
-  $("fChips").replaceChildren(...facets.map(f=>{const b=h("button",{type:"button",class:"chip","aria-pressed":String(filt.chips.includes(f))},f);
-    b.onclick=()=>{const i=filt.chips.indexOf(f);if(i>=0)filt.chips.splice(i,1);else filt.chips.push(f);renderRecipes();};return b;}));
-  const q=filt.q.trim().toLowerCase();
-  const list=all.filter(r=>filt.chips.every(f=>f==="Zu prüfen"?r.review:f==="Gleicher Titel"?cnt[titleKey(r)]>1:(r.provider===f||r.protein===f||rTags(r).includes(f))))
-    .filter(r=>!q||(r.title+" "+(r.subtitle||"")+" "+(r.ingredients||[]).map(i=>i.name).join(" ")).toLowerCase().includes(q))
-    .sort((a,b)=>a.title.localeCompare(b.title,"de"));
+  const other={"Zu prüfen":r=>!!r.review,"Gleicher Titel":r=>cnt[titleKey(r)]>1,"Schnell":r=>rTags(r).includes("Schnell"),"Kalorienarm":r=>rTags(r).includes("Kalorienarm"),"Mit Foto":r=>!!r.image,"Ohne Foto":r=>!r.image};
+  const valuesOf=(g,r)=>{const fn=FGROUPS.find(x=>x[0]===g)[1];const v=fn(r);return Array.isArray(v)?v:v?[v]:[];};
+  const matches=(r,g,val)=>g==="Sonstiges"?other[val](r):valuesOf(g,r).includes(val);
+  const order={"Hauptzutat":PROTEINS,"Kategorie":CATS,"Küche":CUISINES};
+  if(!filt.sel)filt.sel={};
+  $("fGroups").replaceChildren(...FGROUPS.map(([g])=>{
+    let vals=g==="Sonstiges"?Object.keys(other).filter(k=>all.some(other[k])):[...new Set(all.flatMap(r=>valuesOf(g,r)))];
+    if(order[g])vals.sort((a,b)=>order[g].indexOf(a)-order[g].indexOf(b));else vals.sort((a,b)=>a.localeCompare(b,"de"));
+    if(!vals.length)return null;const sel=filt.sel[g]||(filt.sel[g]=[]);
+    return h("div",{class:"fgroup"},h("span",{class:"lbl"},g),h("div",{class:"chips"},vals.map(v=>{const n=all.filter(r=>matches(r,g,v)).length;
+      const b=h("button",{type:"button",class:"chip","aria-pressed":String(sel.includes(v))},v+" ",h("span",{class:"muted mono"},String(n)));
+      b.onclick=()=>{const i=sel.indexOf(v);if(i>=0)sel.splice(i,1);else sel.push(v);renderRecipes();};return b;})));}).filter(Boolean));
+  const terms=parseQuery(filt.q);
+  // Innerhalb einer Gruppe reicht ein Treffer (oder), über Gruppen hinweg müssen alle passen (und).
+  let list=all.filter(r=>Object.entries(filt.sel).every(([g,vals])=>!vals.length||vals.some(v=>matches(r,g,v))))
+    .map(r=>({r,m:matchRecipe(r,terms)})).filter(x=>x.m);
+  list.sort((a,b)=>(b.m.score-a.m.score)||a.r.title.localeCompare(b.r.title,"de"));
+  const active=terms.length||Object.values(filt.sel).some(v=>v.length);
+  $("fCount").textContent=active?list.length+" von "+all.length+" Rezepten":all.length+" Rezepte";$("fReset").hidden=!active;
   if(!all.length){$("recGrid").replaceChildren(h("div",{class:"empty",style:"grid-column:1/-1"},h("b",{},"Der Katalog ist leer"),h("a",{class:"btn primary",href:"#import"},"Karten einlesen")));return;}
-  $("recGrid").replaceChildren(...(list.length?list.map(r=>h("button",{type:"button",class:"rcard",onclick:()=>openRecipe(r.id)},
+  $("recGrid").replaceChildren(...(list.length?list.map(({r,m})=>h("button",{type:"button",class:"rcard",onclick:()=>openRecipe(r.id)},
     r.image?h("img",{class:"rimg",src:imgUrl(r,true),alt:"",loading:"lazy"}):null,
     h("div",{class:"row",style:"justify-content:space-between"},h("span",{class:"prov "+provClass(r.provider)},r.provider||"Rezept"),r.review?h("span",{class:"badge"},"zu prüfen"):null),h("h3",{},r.title),r.subtitle?h("div",{class:"sub"},r.subtitle):null,
     h("div",{class:"meta"},timeText(r)&&h("span",{class:"mono"},timeText(r)),r.kcal&&h("span",{class:"mono"},r.kcal+" kcal"),r.protein&&h("span",{},r.protein)),
-    h("div",{class:"chips"},rTags(r).slice(0,4).map(t=>h("span",{class:"tag"},t))))):[h("p",{class:"muted"},"Keine Treffer.")]));}
+    m.hits.length?h("div",{},h("span",{class:"hits"},"Enthält: "+m.hits.slice(0,4).join(", "))):null,
+    h("div",{class:"chips"},rTags(r).slice(0,4).map(t=>h("span",{class:"tag"},t))))):[h("p",{class:"muted"},"Keine Treffer. Weniger Wörter oder Filter probieren.")]));}
 function openRecipe(id){const r=S.recipes.get(id);if(!r)return;const d=$("dlg");const p=prefsOf();const f=p.portions/(r.servings||2);
   const plan=S.state.plan;const sel=h("select",{id:"dlgDay","aria-label":"Tag"},DAYS.map(x=>h("option",{value:x},x)));
   const stars=h("div",{class:"row"},h("span",{class:"small muted"},"Bewertung"),[1,2,3,4,5].map(n=>h("button",{type:"button",class:"chip","aria-pressed":String((r.rating||0)>=n),"aria-label":n+" Sterne",onclick:()=>{const c=Object.assign({},r);c.rating=(r.rating===n?0:n);saveRecipe(c);openRecipe(id);}},"★")));
@@ -728,7 +773,9 @@ function route(){const v=(location.hash||"#woche").slice(1);const ok=["woche","e
   for(const a of document.querySelectorAll("nav.tabs a")){if(a.dataset.view===ok)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");}}
 window.addEventListener("hashchange",route);
 $("btnPlan").onclick=()=>makePlan(false);$("btnReroll").onclick=()=>makePlan(true);
-$("q").oninput=e=>{filt.q=e.target.value;renderRecipes();};$("btnNew").onclick=()=>editRecipe(null);
+$("q").oninput=e=>{filt.q=e.target.value;$("hq").value=filt.q;renderRecipes();};
+$("hq").oninput=e=>{filt.q=e.target.value;$("q").value=filt.q;if(location.hash!=="#rezepte")location.hash="#rezepte";renderRecipes();};
+$("fReset").onclick=()=>{filt.q="";filt.sel={};$("q").value="";$("hq").value="";renderRecipes();};$("btnNew").onclick=()=>editRecipe(null);
 $("btnCopy").onclick=()=>{const t=shopText();const fb=()=>{const ta=$("copyFallback");ta.hidden=false;ta.value=t;ta.style.minHeight="220px";ta.focus();ta.select();toast("Text markiert – jetzt kopieren");};
   try{navigator.clipboard.writeText(t).then(()=>toast("Einkaufszettel kopiert"),fb);}catch{fb();}};
 $("btnUncheck").onclick=()=>{S.state.checked={};saveState();renderShop();};

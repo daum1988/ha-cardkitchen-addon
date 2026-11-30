@@ -52,6 +52,12 @@ Bearbeitung ein eigenes Foto hochladen oder das vorhandene entfernen.
 | `claude_model` | `claude-opus-5-5` (am genauesten), `claude-sonnet-5-5` (günstiger), `claude-haiku-5-5` (am günstigsten). |
 | `ocr_language` | Sprache für die Texterkennung des kostenlosen Lesers. |
 
+## Suchen und Filtern
+
+Das Suchfeld oben durchsucht Titel, Zutaten, Kategorien, Küche und Zubereitung. Mehrere Wörter müssen
+alle passen; ein „-“ davor schließt aus, z. B. `hähnchen paprika -pilze`. Im Katalog lassen sich
+zusätzlich Anbieter, Hauptzutat, Kategorie und Küche filtern.
+
 ## Wochenplan
 
 Unter **Wochenplan** stellst du ein:

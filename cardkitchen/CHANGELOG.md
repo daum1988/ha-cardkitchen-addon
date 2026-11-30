@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Suche oben in jeder Ansicht und im Katalog: mehrere Wörter (alle müssen passen), durchsucht Titel,
+  Zutaten, Kategorien, Küche und Zubereitung; mit „-“ ausschließen (z. B. `hähnchen -pilze`).
+  Treffer zeigen, welche Zutaten passen.
+- Katalog-Filter nach Gruppen: Anbieter, Hauptzutat, Kategorie, Küche, Sonstiges (u. a. „Zu prüfen“,
+  „Gleicher Titel“, „Ohne Foto“) mit Anzahl; innerhalb einer Gruppe „oder“, zwischen Gruppen „und“.
+- Wochenplan: Hauptzutat schnell auf „alle“ oder „keine“ setzen, mit Anzahl passender Rezepte.
+- Fehler behoben: Nach einem Fensterwechsel wurden Änderungen an den Vorlieben teils nicht übernommen
+  (z. B. Wochenplan „nur Geflügel“ enthielt andere Gerichte).
+
 ## 0.2.2
 
 - Wochenplan: Rezepte mit gleichem Titel gelten als dasselbe Gericht und kommen nicht mehr zweimal
