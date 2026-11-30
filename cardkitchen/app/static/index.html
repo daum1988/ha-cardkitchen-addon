@@ -263,7 +263,7 @@ ol.steps b{display:block}
   <!-- REZEPTE -->
   <section class="view" id="v-rezepte" hidden>
     <div class="toolbar">
-      <div class="row"><input type="search" id="q" placeholder="z. B. hähnchen paprika -pilze" style="flex:1;min-width:200px" aria-label="Rezepte durchsuchen"><button class="btn sm" id="btnNew" type="button">Rezept manuell anlegen</button></div>
+      <div class="row"><input type="search" id="q" placeholder="z. B. hähnchen paprika -pilze" style="flex:1;min-width:200px" aria-label="Rezepte durchsuchen"><button class="btn sm" id="btnDups" type="button" hidden>Mögliche Duplikate prüfen</button><button class="btn sm" id="btnNew" type="button">Rezept manuell anlegen</button></div>
       <div class="small muted">Mehrere Wörter: alle müssen passen (Titel, Zutaten, Kategorien, Zubereitung). Mit „-“ davor ausschließen, z. B. <span class="mono">-pilze</span>.</div>
       <div id="fGroups" style="display:grid;gap:8px"></div>
       <div class="row small"><span id="fCount" class="muted"></span><button type="button" class="linkbtn" id="fReset" hidden>Filter zurücksetzen</button></div>
@@ -465,7 +465,54 @@ function evalSet(recs,jit){const p=prefsOf();const opt=p.rest??1;let s=0;
   for(const k in cat)if(cat[k]>1)s-=.45*(cat[k]-1);
   if(veg<p.vegMin)s-=4*(p.vegMin-veg);
   return s;}
-function titleKey(r){return slug(r.title||r.id);}
+/* Mögliche Duplikate: gleicher Titel (ohne Bindestriche/Leerzeichen), sehr ähnlicher Titel,
+   oder ähnlicher Titel mit weitgehend gleichen Zutaten. Gruppen werden gebildet; der Planer behandelt
+   eine Gruppe als ein Gericht. Paare, die der Nutzer als verschieden markiert, bleiben getrennt. */
+let dupCache={sig:null};
+function normTitle(t){return norm(t).replace(/sauce/g,"sosse").replace(/[^a-z0-9]/g,"");}
+function bigrams(x){const b=new Set();for(let i=0;i<x.length-1;i++)b.add(x.slice(i,i+2));return b;}
+function overlap(a,b,dice){if(!a.size||!b.size)return 0;let n=0;for(const x of a)if(b.has(x))n++;return dice?2*n/(a.size+b.size):n/(a.size+b.size-n);}
+function pairKey(a,b){return a<b?a+"|"+b:b+"|"+a;}
+function similarity(a,b){if(a.t===b.t)return {dup:true,title:1,ing:overlap(a.ing,b.ing)};
+  if(Math.abs(a.t.length-b.t.length)>Math.max(a.t.length,b.t.length)*.4)return {dup:false};
+  const ts=overlap(a.bg,b.bg,true);if(ts<.7)return {dup:false};const is=overlap(a.ing,b.ing);
+  return {dup:ts>=.9||is>=.75,title:ts,ing:is};}
+function dupInfo(){const recs=[...S.recipes.values()];const nd=S.state?.notDup||[];
+  const sig=recs.length+"|"+recs.reduce((a,r)=>a+(r.updatedAt||0)%1e9,0)+"|"+nd.join(",");
+  if(dupCache.sig===sig)return dupCache;
+  const notDup=new Set(nd);const info=recs.map(r=>{const t=normTitle(r.title);return {r,t,bg:bigrams(t),ing:new Set((r.ingredients||[]).filter(i=>!i.pantry).map(i=>ingKey(i.name)))};});
+  const parent=new Map(recs.map(r=>[r.id,r.id]));const find=x=>{while(parent.get(x)!==x){parent.set(x,parent.get(parent.get(x)));x=parent.get(x);}return x;};
+  for(let i=0;i<info.length;i++)for(let j=i+1;j<info.length;j++){const a=info[i],b=info[j];
+    if(notDup.has(pairKey(a.r.id,b.r.id)))continue;if(similarity(a,b).dup)parent.set(find(a.r.id),find(b.r.id));}
+  const group=new Map(),members=new Map();for(const r of recs){const g=find(r.id);group.set(r.id,g);if(!members.has(g))members.set(g,[]);members.get(g).push(r);}
+  dupCache={sig,group,groups:[...members.values()].filter(m=>m.length>1)};return dupCache;}
+function titleKey(r){return dupInfo().group.get(r.id)||r.id;}
+function bestOf(list){const sc=r=>(r.review?0:3)+(r.image?2:0)+Math.min((r.steps||[]).length,8)*.3+Math.min((r.ingredients||[]).length,20)*.1+(r.rating||0)+(r.cookedCount?1:0);
+  return list.reduce((a,b)=>sc(b)>sc(a)?b:a);}
+function openDups(){const d=$("dlg");const {groups}=dupInfo();
+  const body=[h("div",{class:"dlgHead"},h("div",{},h("h2",{},"Mögliche Duplikate"),h("div",{class:"small muted"},groups.length?groups.length+" Gruppen. „Empfohlen“ ist die vollständigste Version (geprüft, mit Foto, mehr Schritte und Zutaten).":"")),
+    h("button",{class:"btn sm ghost",type:"button","aria-label":"Schließen",onclick:()=>d.close()},"✕"))];
+  if(!groups.length)body.push(h("p",{class:"muted"},"Keine möglichen Duplikate im Katalog."));
+  for(const g of groups){const best=bestOf(g);
+    const ingSets=g.map(r=>new Set((r.ingredients||[]).filter(i=>!i.pantry).map(i=>ingKey(i.name))));
+    const cols=g.map((r,idx)=>{const only=(r.ingredients||[]).filter(i=>!i.pantry&&ingSets.some((s2,j)=>j!==idx&&!s2.has(ingKey(i.name)))).map(i=>i.name);
+      const del=h("button",{class:"btn sm danger",type:"button"},"Löschen");
+      del.onclick=async()=>{if(!del.dataset.c){del.dataset.c="1";del.textContent="Wirklich löschen?";return;}await deleteRecipe(r.id);toast("Gelöscht: "+r.title);openDups();};
+      const keep=h("button",{class:"btn sm primary",type:"button"},"Nur diesen behalten");
+      keep.onclick=async()=>{if(!keep.dataset.c){keep.dataset.c="1";keep.textContent=(g.length-1)+" andere löschen?";return;}
+        for(const o of g)if(o.id!==r.id)await deleteRecipe(o.id);toast(g.length-1+" Duplikat(e) gelöscht");openDups();};
+      return h("div",{class:"panel",style:"display:grid;gap:6px;align-content:start;min-width:0"},
+        r.image?h("img",{src:imgUrl(r,true),alt:"",style:"width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:8px"}):h("div",{class:"small muted"},"Kein Foto"),
+        h("div",{class:"row",style:"gap:6px"},r.id===best.id?h("span",{class:"badge",style:"background:var(--accent-soft)"},"Empfohlen"):null,r.review?h("span",{class:"badge"},"zu prüfen"):null),
+        h("b",{},r.title),h("div",{class:"meta"},h("span",{class:"prov "+provClass(r.provider)},r.provider||""),timeText(r)&&h("span",{class:"mono"},timeText(r)),r.kcal&&h("span",{class:"mono"},r.kcal+" kcal"),h("span",{},r.protein||"")),
+        h("div",{class:"small muted"},(r.ingredients||[]).length+" Zutaten · "+(r.steps||[]).length+" Schritte"+(r.source?" · "+r.source:"")),
+        only.length?h("div",{class:"small"},"Nur hier: "+only.join(", ")):h("div",{class:"small muted"},"Gleiche Zutaten"),
+        h("div",{class:"row",style:"gap:6px"},keep,del,h("button",{class:"btn sm ghost",type:"button",onclick:()=>openRecipe(r.id)},"Ansehen")));});
+    const diff=h("button",{class:"linkbtn",type:"button",onclick:()=>{const nd=new Set(S.state.notDup||[]);for(let i=0;i<g.length;i++)for(let j=i+1;j<g.length;j++)nd.add(pairKey(g[i].id,g[j].id));
+      S.state.notDup=[...nd];saveState();toast("Als verschiedene Gerichte markiert");renderAll();openDups();}},"Das sind verschiedene Gerichte");
+    body.push(h("div",{style:"display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px"},
+      h("div",{style:"display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px"},cols),h("div",{},diff)));}
+  $("dlgBody").replaceChildren(...body);if(!d.open)d.showModal();}
 function uniqueByTitle(list,taken){const seen=new Set(taken||[]);return list.filter(r=>{const k=titleKey(r);if(seen.has(k))return false;seen.add(k);return true;});}
 function optimize(n,locked,cands,jit){
   // Gleiche Titel gelten als dasselbe Gericht (z. B. zwei Kartenvarianten mit gleichem Namen).
@@ -627,8 +674,9 @@ function matchRecipe(r,terms){if(!terms.length)return {score:0,hits:[]};const ix
   return {score,hits:[...hits]};}
 const FGROUPS=[["Anbieter",r=>r.provider],["Hauptzutat",r=>r.protein],["Kategorie",r=>r.categories||[]],["Küche",r=>r.cuisine],["Sonstiges",null]];
 function renderRecipes(){$("cntRec").textContent=S.recipes.size?String(S.recipes.size):"";
-  const all=[...S.recipes.values()];const cnt={};for(const r of all){const k=titleKey(r);cnt[k]=(cnt[k]||0)+1;}
-  const other={"Zu prüfen":r=>!!r.review,"Gleicher Titel":r=>cnt[titleKey(r)]>1,"Schnell":r=>rTags(r).includes("Schnell"),"Kalorienarm":r=>rTags(r).includes("Kalorienarm"),"Mit Foto":r=>!!r.image,"Ohne Foto":r=>!r.image};
+  const all=[...S.recipes.values()];const dinfo=dupInfo();const inDup=new Set(dinfo.groups.flat().map(r=>r.id));
+  $("btnDups").hidden=!dinfo.groups.length;$("btnDups").textContent="Mögliche Duplikate prüfen ("+dinfo.groups.length+")";
+  const other={"Zu prüfen":r=>!!r.review,"Mögliche Duplikate":r=>inDup.has(r.id),"Schnell":r=>rTags(r).includes("Schnell"),"Kalorienarm":r=>rTags(r).includes("Kalorienarm"),"Mit Foto":r=>!!r.image,"Ohne Foto":r=>!r.image};
   const valuesOf=(g,r)=>{const fn=FGROUPS.find(x=>x[0]===g)[1];const v=fn(r);return Array.isArray(v)?v:v?[v]:[];};
   const matches=(r,g,val)=>g==="Sonstiges"?other[val](r):valuesOf(g,r).includes(val);
   const order={"Hauptzutat":PROTEINS,"Kategorie":CATS,"Küche":CUISINES};
@@ -775,6 +823,7 @@ window.addEventListener("hashchange",route);
 $("btnPlan").onclick=()=>makePlan(false);$("btnReroll").onclick=()=>makePlan(true);
 $("q").oninput=e=>{filt.q=e.target.value;$("hq").value=filt.q;renderRecipes();};
 $("hq").oninput=e=>{filt.q=e.target.value;$("q").value=filt.q;if(location.hash!=="#rezepte")location.hash="#rezepte";renderRecipes();};
+$("btnDups").onclick=()=>openDups();
 $("fReset").onclick=()=>{filt.q="";filt.sel={};$("q").value="";$("hq").value="";renderRecipes();};$("btnNew").onclick=()=>editRecipe(null);
 $("btnCopy").onclick=()=>{const t=shopText();const fb=()=>{const ta=$("copyFallback");ta.hidden=false;ta.value=t;ta.style.minHeight="220px";ta.focus();ta.select();toast("Text markiert – jetzt kopieren");};
   try{navigator.clipboard.writeText(t).then(()=>toast("Einkaufszettel kopiert"),fb);}catch{fb();}};

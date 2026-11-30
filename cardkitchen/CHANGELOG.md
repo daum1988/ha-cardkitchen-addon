@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- Bessere Duplikat-Erkennung: gleiche Titel unabhängig von Bindestrichen, Leerzeichen und
+  „Soße/Sauce“, sehr ähnliche Titel sowie ähnliche Titel mit weitgehend gleichen Zutaten.
+  Der Planer behandelt solche Rezepte als ein Gericht.
+- Neue Ansicht „Mögliche Duplikate prüfen“ im Katalog: Versionen nebeneinander mit Foto, Werten und
+  abweichenden Zutaten, Empfehlung der vollständigsten Version, „Nur diesen behalten“, „Löschen“ und
+  „Das sind verschiedene Gerichte“ (wird gemerkt).
+- Filter „Gleicher Titel“ heißt jetzt „Mögliche Duplikate“.
+
 ## 0.3.0
 
 - Suche oben in jeder Ansicht und im Katalog: mehrere Wörter (alle müssen passen), durchsucht Titel,

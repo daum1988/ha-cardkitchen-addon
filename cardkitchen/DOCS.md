@@ -58,6 +58,13 @@ Das Suchfeld oben durchsucht Titel, Zutaten, Kategorien, Küche und Zubereitung.
 alle passen; ein „-“ davor schließt aus, z. B. `hähnchen paprika -pilze`. Im Katalog lassen sich
 zusätzlich Anbieter, Hauptzutat, Kategorie und Küche filtern.
 
+## Doppelte Rezepte
+
+Kartenküche erkennt mögliche Duplikate (z. B. „Tomaten-Sahnesoße“ und „Tomaten-Sahne-Soße“, oder
+ähnliche Titel mit gleichen Zutaten) und plant sie nie zusammen in eine Woche. Im Katalog zeigt
+**Mögliche Duplikate prüfen** die Versionen nebeneinander; dort behältst du die beste und löschst
+die anderen, oder markierst sie als verschiedene Gerichte.
+
 ## Wochenplan
 
 Unter **Wochenplan** stellst du ein:
